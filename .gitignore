@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.env
+
+# Build & Packaging Artifacts
+build/
+dist/
+*.exe
+
+# Model Caches & Temporary Directories
+models_cache/
+workspace_temp/
+temp_generation/
+studio_outputs/
+
+# Generated / Personal Audio Files
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+
+# Logs
+*.log
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db
