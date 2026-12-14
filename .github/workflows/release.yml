@@ -1,0 +1,60 @@
+name: Build & Release Windows Desktop App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.1.0)"
+        required: true
+        default: "v2.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+
+      - name: Build VoiceCloningStudio.exe
+        run: pyinstaller --clean --noconfirm VoiceCloningStudio.spec
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path "dist\VoiceCloningStudio.exe" -Algorithm SHA256).Hash
+          "$hash  VoiceCloningStudio.exe" | Out-File -FilePath "dist\VoiceCloningStudio.exe.sha256" -Encoding ascii
+          Get-Content "dist\VoiceCloningStudio.exe.sha256"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceCloningStudio-windows
+          path: |
+            dist/VoiceCloningStudio.exe
+            dist/VoiceCloningStudio.exe.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: Voice Cloning Studio ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/VoiceCloningStudio.exe
+            dist/VoiceCloningStudio.exe.sha256
