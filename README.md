@@ -1,30 +1,26 @@
-# VoiceOver — Voice Cloning Studio
+# Voice Clone Studio
 
-Local AI voiceover and neural voice cloning studio with a web UI (`studio_app.py`) and native Windows desktop application (`VoiceCloningStudio.exe`).
+Web-based Direct Text-to-Speech (TTS) & Adaptive Voice Cloning Studio running on Node.js + Express + TypeScript with curated male & female neural personas, legato cadence sculpting, real-time SSE progress streaming, and FFmpeg EBU R128 (-14 LUFS) broadcast studio mastering.
 
-## Download Desktop App (Windows)
+## Running Locally
 
-Download the latest `VoiceCloningStudio.exe` from the **[GitHub Releases](https://github.com/chatipy/VoiceOver/releases/latest)** page.
-
-### Quick Start
-
-1. Clone this repository and install Python dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-2. Place `VoiceCloningStudio.exe` in the repository root folder (alongside `studio_app.py`), or run the Windows shortcut installer:
-   ```powershell
-   .\Install_Voice_Cloning_Studio.bat
-   ```
-3. Double-click `VoiceCloningStudio.exe` — it silently starts the local backend on `http://localhost:7860/` and opens a dedicated desktop app window.
-
-## Building & Publishing a New Release
-
-Pushing a version tag automatically builds `VoiceCloningStudio.exe` on Windows via GitHub Actions and publishes it to GitHub Releases:
-
-```powershell
-git tag v2.1.1
-git push origin v2.1.1
+```bash
+npm install
+npm run dev
 ```
 
-You can also trigger a build manually from the **Actions → Build & Release Windows Desktop App** tab.
+The server listens on `http://0.0.0.0:3000`.
+
+## Build & Production
+
+```bash
+npm run build
+npm start
+```
+
+## Notes on Migration
+
+- Migrated from the original Python FastAPI (`studio_app.py`) application to Node.js 22 + Express (`server.ts`) on port `3000`.
+- Direct TTS and Adaptive Voice Cloning synthesize speech using Microsoft Edge Neural TTS (`msedge-tts`) with FFmpeg broadcast mastering (`48kHz` WAV & `192kbps` MP3).
+- Reference audio pitch analysis (`F0` median estimation) runs natively in Node.js over decoded PCM WAV audio.
+- Local PyTorch-only weights (`OpenVoice V2`, `OmniVoice 600M` diffusion, and local `faster-whisper`) are not bundled in the Node.js runtime.
