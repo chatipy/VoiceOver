@@ -3,7 +3,7 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "path";
 import { fileURLToPath } from "url";
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
 import multer from "multer";
 import {
@@ -34,23 +34,32 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WORKSPACE_DIR = path.basename(__dirname) === "dist" ? path.resolve(__dirname, "..") : __dirname;
 
-const OUTPUTS_DIR = path.join(WORKSPACE_DIR, "studio_outputs");
-const WORKSPACE_TEMP = path.join(WORKSPACE_DIR, "workspace_temp");
-const CHUNK_CACHE_DIR = path.join(WORKSPACE_TEMP, "chunk_cache");
-const UPLOADS_DIR = path.join(WORKSPACE_TEMP, "uploads");
+const OUTPUTS_DIR = path.resolve(WORKSPACE_DIR, "studio_outputs");
+const WORKSPACE_TEMP = path.resolve(WORKSPACE_DIR, "workspace_temp");
+const CHUNK_CACHE_DIR = path.resolve(WORKSPACE_TEMP, "chunk_cache");
+const UPLOADS_DIR = path.resolve(WORKSPACE_TEMP, "uploads");
 
 for (const dir of [OUTPUTS_DIR, WORKSPACE_TEMP, CHUNK_CACHE_DIR, UPLOADS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-let sessionHfToken = (process.env.HF_TOKEN || "").trim();
+const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "").trim();
+const MAX_SCRIPT_CHARS = 25_000;
+const MAX_CONCURRENT_JOBS = 4;
+const JOB_TTL_MS = 60 * 60 * 1000;
+
+const ALLOWED_AUDIO_EXTS = new Set([".wav", ".mp3", ".m4a", ".ogg", ".flac", ".webm"]);
+const ALLOWED_TEXT_EXTS = new Set([".txt", ".srt", ".vtt", ".md"]);
+const SAFE_AUDIO_FILENAME_RE = /^[a-zA-Z0-9._-]+\.(wav|mp3)$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface StudioJob {
   progress: number;
   stage: string;
   log: string;
   status: "processing" | "completed" | "failed";
+  createdAt: number;
   cancelled?: boolean;
   error?: string;
   result_url?: string;
@@ -60,15 +69,80 @@ interface StudioJob {
 
 const JOBS = new Map<string, StudioJob>();
 
+function pruneExpiredJobs(): void {
+  const cutoff = Date.now() - JOB_TTL_MS;
+  for (const [id, job] of JOBS.entries()) {
+    if (job.status !== "processing" && job.createdAt < cutoff) {
+      JOBS.delete(id);
+    }
+  }
+}
+
+function countActiveJobs(): number {
+  let count = 0;
+  for (const job of JOBS.values()) {
+    if (job.status === "processing") count += 1;
+  }
+  return count;
+}
+
 const upload = multer({
   dest: UPLOADS_DIR,
-  limits: { fileSize: 50 * 1024 * 1024 },
+  limits: { fileSize: 20 * 1024 * 1024, files: 2 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (file.fieldname === "ref_text_file") {
+      if (ALLOWED_TEXT_EXTS.has(ext) || file.mimetype.startsWith("text/")) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only .txt, .srt, .vtt, or .md transcript files are allowed."));
+      }
+      return;
+    }
+    if (file.fieldname === "ref_audio" || file.fieldname === "audio_file") {
+      if (ALLOWED_AUDIO_EXTS.has(ext) || file.mimetype.startsWith("audio/")) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only WAV, MP3, M4A, OGG, FLAC, or WEBM audio files are allowed."));
+      }
+      return;
+    }
+    cb(new Error("Unexpected file upload field."));
+  },
 });
 
 const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.disable("x-powered-by");
+
+// Security headers (iframe-compatible for embedded web previews)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), payment=()");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  next();
+});
+
+// Restrictive CORS: allow same-origin requests and an optional explicit ALLOWED_ORIGIN
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (ALLOWED_ORIGIN && origin === ALLOWED_ORIGIN) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    methods: ["GET", "POST"],
+  })
+);
+
+app.use(express.json({ limit: "256kb" }));
+app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 
 app.get("/", (_req: Request, res: Response) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -98,7 +172,7 @@ app.get("/manifest.json", (_req: Request, res: Response) => {
 });
 
 app.get("/app_icon.png", (_req: Request, res: Response) => {
-  const iconPath = path.join(WORKSPACE_DIR, "app_icon.png");
+  const iconPath = path.resolve(WORKSPACE_DIR, "app_icon.png");
   if (fs.existsSync(iconPath)) {
     res.sendFile(iconPath);
     return;
@@ -107,7 +181,7 @@ app.get("/app_icon.png", (_req: Request, res: Response) => {
 });
 
 app.get("/favicon.ico", (_req: Request, res: Response) => {
-  const icoPath = path.join(WORKSPACE_DIR, "app_icon.ico");
+  const icoPath = path.resolve(WORKSPACE_DIR, "app_icon.ico");
   if (fs.existsSync(icoPath)) {
     res.sendFile(icoPath);
     return;
@@ -124,10 +198,11 @@ app.get("/api/history", async (_req: Request, res: Response) => {
     const entries = await fsp.readdir(OUTPUTS_DIR);
     const files: Array<{ name: string; mtimeMs: number; size: number }> = [];
     for (const name of entries) {
-      if (!name.endsWith(".wav") && !name.endsWith(".mp3")) continue;
-      const fullPath = path.join(OUTPUTS_DIR, name);
-      const stat = await fsp.stat(fullPath).catch(() => null);
-      if (stat && stat.isFile()) {
+      if (!SAFE_AUDIO_FILENAME_RE.test(name)) continue;
+      const fullPath = path.resolve(OUTPUTS_DIR, name);
+      if (!fullPath.startsWith(OUTPUTS_DIR + path.sep)) continue;
+      const stat = await fsp.lstat(fullPath).catch(() => null);
+      if (stat && stat.isFile() && !stat.isSymbolicLink()) {
         files.push({ name, mtimeMs: stat.mtimeMs, size: stat.size });
       }
     }
@@ -151,17 +226,22 @@ app.get("/api/history", async (_req: Request, res: Response) => {
       };
     });
     res.json(items);
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load history" });
+  } catch {
+    res.status(500).json({ error: "Failed to load render history." });
   }
 });
 
 function resolveSafeAudioPath(rawFilename: string): string | null {
-  const safeName = path.basename(rawFilename);
-  if (!safeName || safeName !== rawFilename) return null;
-  const candidate = path.join(OUTPUTS_DIR, safeName);
-  if (fs.existsSync(candidate)) return candidate;
-  return null;
+  if (!SAFE_AUDIO_FILENAME_RE.test(rawFilename)) return null;
+  const resolvedPath = path.resolve(OUTPUTS_DIR, rawFilename);
+  if (!resolvedPath.startsWith(OUTPUTS_DIR + path.sep)) return null;
+  try {
+    const stat = fs.lstatSync(resolvedPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
+    return resolvedPath;
+  } catch {
+    return null;
+  }
 }
 
 app.get("/api/audio/:filename", (req: Request, res: Response) => {
@@ -199,8 +279,8 @@ app.post("/api/analyze_sample", upload.single("audio_file"), async (req: Request
     await preprocessReferenceAudio(uploaded.path, cleanPath);
     const analysis = await analyzeReferenceVoice(cleanPath, targetGender, preferredVoice, targetAccent);
     res.json(analysis);
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  } catch {
+    res.status(500).json({ error: "Could not analyze reference audio sample." });
   } finally {
     await fsp.unlink(uploaded.path).catch(() => {});
     await fsp.unlink(cleanPath).catch(() => {});
@@ -212,27 +292,15 @@ app.post("/api/transcribe_sample", upload.single("audio_file"), async (req: Requ
     await fsp.unlink(req.file.path).catch(() => {});
   }
   res.status(501).json({
-    error: "Local Python Whisper transcription is unavailable in this Node.js runtime. Paste your text or upload a .txt/.srt transcript directly.",
+    error: "Local transcription is not bundled in this runtime. Paste your text or upload a .txt/.srt transcript directly.",
   });
 });
 
 app.get("/api/omnivoice_status", (_req: Request, res: Response) => {
-  const tok = sessionHfToken;
-  const masked =
-    tok && tok.length >= 12 ? `${tok.slice(0, 6)}...${tok.slice(-4)}` : tok ? "active" : "";
   res.json({
     local_ready: false,
-    has_hf_token: Boolean(tok),
-    masked_token: masked,
+    mode: "adaptive_node",
   });
-});
-
-app.post("/api/save_hf_token", upload.none(), (req: Request, res: Response) => {
-  const tok = String(req.body.hf_token || "").trim();
-  if (tok) {
-    sessionHfToken = tok;
-  }
-  res.json({ status: tok ? "ok" : "error", has_hf_token: Boolean(sessionHfToken) });
 });
 
 app.post(
@@ -242,42 +310,69 @@ app.post(
     { name: "ref_text_file", maxCount: 1 },
   ]),
   async (req: Request, res: Response) => {
-    const scriptText = String(req.body.script_text || "").trim();
-    if (!scriptText) {
-      res.status(400).json({ error: "script_text is required" });
-      return;
-    }
-
-    const jobId = crypto.randomUUID();
-    const mode = String(req.body.mode || "tts").toLowerCase();
-    const gender: "male" | "female" =
-      String(req.body.gender || "male").toLowerCase() === "female" ? "female" : "male";
-    const personaKey = String(req.body.persona || "andrew").toLowerCase();
-    const cadenceStyle = String(req.body.cadence_style || "podcast_legato").toLowerCase();
-    const customPitch = String(req.body.pitch_str || "");
-    const customRate = String(req.body.rate_str || "");
-    const pauseMs = Number(req.body.pause_ms) || 240;
-    const useCache = String(req.body.smart_cache || "true").toLowerCase() === "true";
-    const cloneEngine = String(req.body.clone_engine || "omnivoice").toLowerCase();
-    const cloneAccent = String(req.body.clone_accent || "american").toLowerCase();
-    const cloneBaseVoice = String(req.body.clone_base_voice || "auto");
-    const omnivoiceLang = String(req.body.omnivoice_lang || "Auto");
-    const omnivoiceSteps = Number(req.body.omnivoice_steps) || 32;
-    const omnivoiceInstruct = String(req.body.omnivoice_instruct || "");
-    const omnivoiceHfToken = String(req.body.omnivoice_hf_token || "").trim();
-
-    if (omnivoiceHfToken) {
-      sessionHfToken = omnivoiceHfToken;
-    }
-
     const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
     const refAudioFile = filesMap.ref_audio?.[0];
     const refTextFile = filesMap.ref_text_file?.[0];
 
-    let resolvedRefText = parseUploadedReferenceTranscript(String(req.body.ref_text || ""));
+    const cleanupUploads = async () => {
+      if (refAudioFile) await fsp.unlink(refAudioFile.path).catch(() => {});
+      if (refTextFile) await fsp.unlink(refTextFile.path).catch(() => {});
+    };
+
+    const scriptText = String(req.body.script_text || "").trim();
+    if (!scriptText) {
+      await cleanupUploads();
+      res.status(400).json({ error: "script_text is required" });
+      return;
+    }
+    if (scriptText.length > MAX_SCRIPT_CHARS) {
+      await cleanupUploads();
+      res.status(400).json({
+        error: `Script exceeds the ${MAX_SCRIPT_CHARS.toLocaleString()} character limit.`,
+      });
+      return;
+    }
+
+    pruneExpiredJobs();
+    if (countActiveJobs() >= MAX_CONCURRENT_JOBS) {
+      await cleanupUploads();
+      res.status(429).json({
+        error: "Too many synthesis jobs are currently running. Please wait a moment and try again.",
+      });
+      return;
+    }
+
+    const jobId = crypto.randomUUID();
+    const rawMode = String(req.body.mode || "tts").toLowerCase();
+    const mode = rawMode === "clone" ? "clone" : "tts";
+    const gender: "male" | "female" =
+      String(req.body.gender || "male").toLowerCase() === "female" ? "female" : "male";
+    const personaKey = String(req.body.persona || "andrew").toLowerCase().slice(0, 40);
+    const rawCadence = String(req.body.cadence_style || "podcast_legato").toLowerCase();
+    const cadenceStyle = rawCadence in CADENCE_STYLES ? rawCadence : "podcast_legato";
+    const customPitch = String(req.body.pitch_str || "").slice(0, 12);
+    const customRate = String(req.body.rate_str || "").slice(0, 12);
+    const rawPause = Number(req.body.pause_ms);
+    const pauseMs = Number.isFinite(rawPause) ? Math.max(100, Math.min(600, Math.round(rawPause))) : 240;
+    const useCache = String(req.body.smart_cache || "true").toLowerCase() === "true";
+    const cloneEngine =
+      String(req.body.clone_engine || "omnivoice").toLowerCase() === "adaptive"
+        ? "adaptive"
+        : "omnivoice";
+    const rawAccent = String(req.body.clone_accent || "american").toLowerCase();
+    const cloneAccent = ["american", "british", "australian", "indian", "sample"].includes(rawAccent)
+      ? rawAccent
+      : "american";
+    const cloneBaseVoice = String(req.body.clone_base_voice || "auto").slice(0, 64);
+    const omnivoiceLang = String(req.body.omnivoice_lang || "Auto").slice(0, 40);
+    const rawSteps = Number(req.body.omnivoice_steps);
+    const omnivoiceSteps = Number.isFinite(rawSteps) ? Math.max(8, Math.min(64, Math.round(rawSteps))) : 32;
+    const omnivoiceInstruct = String(req.body.omnivoice_instruct || "").slice(0, 200);
+
+    let resolvedRefText = parseUploadedReferenceTranscript(String(req.body.ref_text || "").slice(0, 5000));
     if (!resolvedRefText && refTextFile) {
       const rawText = await fsp.readFile(refTextFile.path, "utf-8").catch(() => "");
-      resolvedRefText = parseUploadedReferenceTranscript(rawText);
+      resolvedRefText = parseUploadedReferenceTranscript(rawText.slice(0, 5000));
     }
     if (refTextFile) {
       await fsp.unlink(refTextFile.path).catch(() => {});
@@ -290,6 +385,7 @@ app.post(
       stage: "Queueing legato synthesis task...",
       log: `Job ${jobId.slice(0, 8)} queued. Mode: ${mode.toUpperCase()}${engineTag} | Gender: ${gender.toUpperCase()} | Cadence: ${cadenceStyle}`,
       status: "processing",
+      createdAt: Date.now(),
     });
 
     void runGenerationTask({
@@ -346,7 +442,7 @@ async function runGenerationTask(params: {
     if (log) job.log = log;
   };
 
-  const jobTemp = path.join(WORKSPACE_TEMP, `job_${jobId}`);
+  const jobTemp = path.resolve(WORKSPACE_TEMP, `job_${jobId}`);
   await fsp.mkdir(jobTemp, { recursive: true });
 
   try {
@@ -569,7 +665,7 @@ async function runGenerationTask(params: {
       job.filename = wavName;
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : "Synthesis failed.";
     const job = JOBS.get(jobId);
     if (job) {
       job.status = "failed";
@@ -588,7 +684,7 @@ async function runGenerationTask(params: {
 
 app.get("/api/progress/:jobId", (req: Request, res: Response) => {
   const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
-  if (!JOBS.has(jobId)) {
+  if (!UUID_RE.test(jobId) || !JOBS.has(jobId)) {
     res.status(404).json({ detail: "Job not found" });
     return;
   }
@@ -661,6 +757,10 @@ app.get("/api/progress/:jobId", (req: Request, res: Response) => {
 
 app.post("/api/cancel/:jobId", (req: Request, res: Response) => {
   const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
+  if (!UUID_RE.test(jobId)) {
+    res.status(400).json({ status: "invalid_job_id" });
+    return;
+  }
   const job = JOBS.get(jobId);
   if (job) {
     job.cancelled = true;
@@ -673,11 +773,11 @@ app.post("/api/cancel/:jobId", (req: Request, res: Response) => {
 
 app.get("/api/status/:jobId", (req: Request, res: Response) => {
   const jobId = Array.isArray(req.params.jobId) ? req.params.jobId[0] : req.params.jobId;
-  const job = JOBS.get(jobId);
-  if (!job) {
+  if (!UUID_RE.test(jobId) || !JOBS.has(jobId)) {
     res.status(404).json({ detail: "Job not found" });
     return;
   }
+  const job = JOBS.get(jobId)!;
   res.json({
     progress: job.progress,
     stage: job.stage,
@@ -695,6 +795,12 @@ app.get("/api/status/:jobId", (req: Request, res: Response) => {
           }
         : null,
   });
+});
+
+// Clean error handler so multer/input errors return structured JSON without leaking stack traces
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  const status = err instanceof multer.MulterError ? 400 : 400;
+  res.status(status).json({ error: err.message || "Invalid request." });
 });
 
 app.listen(PORT, "0.0.0.0", () => {

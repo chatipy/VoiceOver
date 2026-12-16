@@ -849,18 +849,12 @@ export function renderStudioHtml(): string {
                                 <input type="range" id="omnivoiceGuidanceInput" min="1.0" max="4.0" step="0.1" value="2.2" oninput="document.getElementById('ovGuidanceVal').textContent=parseFloat(this.value).toFixed(1)">
                             </div>
                         </div>
-                        <div class="grid-2">
-                            <div class="form-group" style="margin-bottom: 0;">
-                                <label>Style / Accent Attribute Hint (Optional)</label>
-                                <input type="text" id="omnivoiceInstructInput" placeholder="Optional e.g. warm, low pitch">
-                            </div>
-                            <div class="form-group" style="margin-bottom: 0;">
-                                <label>Hugging Face Token (Optional)</label>
-                                <input type="password" id="omnivoiceHfTokenInput" placeholder="Optional hf_... token" onchange="saveHfTokenLive(this.value)">
-                            </div>
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label>Style / Accent Attribute Hint (Optional)</label>
+                            <input type="text" id="omnivoiceInstructInput" placeholder="Optional e.g. warm, low pitch">
                         </div>
                         <div id="omnivoiceRuntimeBadge" style="margin-top: 8px; font-size: 11.5px; color: var(--text-muted);">
-                            🔒 <strong>Adaptive Calibration Active:</strong> Extracts reference F0 pitch contour and matches neural vocal register with FFmpeg broadcast mastering.
+                            🔒 <strong>Adaptive Calibration Active:</strong> Extracts reference F0 pitch contour and matches neural vocal register with FFmpeg broadcast mastering. No API keys required.
                         </div>
                     </div>
 
@@ -1154,7 +1148,17 @@ export function renderStudioHtml(): string {
                 const refBox = document.getElementById('refText');
                 if (refBox) refBox.value = cleaned;
                 const st = document.getElementById('refTextStatus');
-                if (st) st.innerHTML = '<span style="color: var(--primary);">✅ Loaded Reference Alignment transcript from <strong>' + file.name + '</strong> (' + cleaned.split(/\\s+/).filter(Boolean).length + ' words).</span>';
+                if (st) {
+                    st.textContent = '';
+                    const span = document.createElement('span');
+                    span.style.color = 'var(--primary)';
+                    span.appendChild(document.createTextNode('✅ Loaded Reference Alignment transcript from '));
+                    const strong = document.createElement('strong');
+                    strong.textContent = file.name;
+                    span.appendChild(strong);
+                    span.appendChild(document.createTextNode(' (' + cleaned.split(/\\s+/).filter(Boolean).length + ' words).'));
+                    st.appendChild(span);
+                }
             }
         }
 
@@ -1289,12 +1293,21 @@ export function renderStudioHtml(): string {
             else document.getElementById('pitchVal').textContent = str;
         }
 
+        function setSelectedFileLabel(file) {
+            const label = document.getElementById('dropZoneLabel');
+            label.textContent = '';
+            const strong = document.createElement('strong');
+            strong.textContent = 'Selected: ';
+            label.appendChild(strong);
+            label.appendChild(document.createTextNode(file.name + ' (' + (file.size / 1024 / 1024).toFixed(2) + ' MB)'));
+            document.getElementById('refStatus').textContent = 'Voice Sample Loaded: ' + file.name;
+            document.getElementById('refStatus').style.color = 'var(--primary)';
+        }
+
         function handleFileSelect(input) {
             if (input.files && input.files[0]) {
                 currentRefFile = input.files[0];
-                document.getElementById('dropZoneLabel').innerHTML = '<strong>Selected:</strong> ' + currentRefFile.name + ' (' + (currentRefFile.size / 1024 / 1024).toFixed(2) + ' MB)';
-                document.getElementById('refStatus').textContent = 'Voice Sample Loaded: ' + currentRefFile.name;
-                document.getElementById('refStatus').style.color = 'var(--primary)';
+                setSelectedFileLabel(currentRefFile);
                 analyzeSampleAudio(currentRefFile);
             }
         }
@@ -1315,9 +1328,7 @@ export function renderStudioHtml(): string {
         dropZone.addEventListener('drop', (e) => {
             if (e.dataTransfer.files && e.dataTransfer.files[0]) {
                 currentRefFile = e.dataTransfer.files[0];
-                document.getElementById('dropZoneLabel').innerHTML = '<strong>Selected:</strong> ' + currentRefFile.name + ' (' + (currentRefFile.size / 1024 / 1024).toFixed(2) + ' MB)';
-                document.getElementById('refStatus').textContent = 'Voice Sample Loaded: ' + currentRefFile.name;
-                document.getElementById('refStatus').style.color = 'var(--primary)';
+                setSelectedFileLabel(currentRefFile);
                 analyzeSampleAudio(currentRefFile);
             }
         });
@@ -1328,7 +1339,19 @@ export function renderStudioHtml(): string {
             const accentVal = document.getElementById('cloneAccentSelect') ? document.getElementById('cloneAccentSelect').value : 'american';
             const presetVal = document.getElementById('cloneBaseVoiceSelect') ? document.getElementById('cloneBaseVoiceSelect').value : 'auto';
             box.style.display = 'block';
-            content.innerHTML = '<em>🔬 Calibrating vocal pitch, ' + currentGender.toUpperCase() + ' register, and ' + accentVal.toUpperCase() + ' pronunciation preset...</em>';
+            content.textContent = '';
+            const em = document.createElement('em');
+            em.textContent = '🔬 Calibrating vocal pitch, ' + currentGender.toUpperCase() + ' register, and ' + accentVal.toUpperCase() + ' pronunciation preset...';
+            content.appendChild(em);
+
+            const showFallbackName = () => {
+                content.textContent = '';
+                const small = document.createElement('small');
+                small.style.color = 'var(--text-faint)';
+                small.textContent = 'Sample loaded: ' + file.name;
+                content.appendChild(small);
+            };
+
             const fd = new FormData();
             fd.append('audio_file', file);
             fd.append('target_gender', currentGender);
@@ -1339,13 +1362,36 @@ export function renderStudioHtml(): string {
                 if (res.ok) {
                     const data = await res.json();
                     const toneDesc = data.is_soft_male ? 'Soft / Light-Tenor Male (True Pitch Preserved)' : currentGender.toUpperCase() + ' Register Locked';
-                    content.innerHTML = '<strong>Acoustic Calibration:</strong> <strong>' + toneDesc + '</strong> (Natural Pitch: <strong>' + data.f0_median.toFixed(1) + ' Hz</strong>) • Pronunciation: <strong>' + accentVal.toUpperCase() + '</strong><br><small style="color:var(--text-faint);">Active Articulation Preset: <strong>' + data.base_voice + '</strong> • Donor Calibration: <strong>' + data.pitch_str + '</strong></small>';
-                    document.getElementById('refStatus').textContent = currentGender.toUpperCase() + ' • ' + data.f0_median.toFixed(0) + 'Hz • ' + accentVal.toUpperCase();
+                    content.textContent = '';
+
+                    const addStrong = (parent, text) => {
+                        const s = document.createElement('strong');
+                        s.textContent = text;
+                        parent.appendChild(s);
+                    };
+
+                    addStrong(content, 'Acoustic Calibration: ');
+                    addStrong(content, toneDesc);
+                    content.appendChild(document.createTextNode(' (Natural Pitch: '));
+                    addStrong(content, Number(data.f0_median).toFixed(1) + ' Hz');
+                    content.appendChild(document.createTextNode(') • Pronunciation: '));
+                    addStrong(content, accentVal.toUpperCase());
+                    content.appendChild(document.createElement('br'));
+
+                    const small = document.createElement('small');
+                    small.style.color = 'var(--text-faint)';
+                    small.appendChild(document.createTextNode('Active Articulation Preset: '));
+                    addStrong(small, String(data.base_voice || ''));
+                    small.appendChild(document.createTextNode(' • Donor Calibration: '));
+                    addStrong(small, String(data.pitch_str || ''));
+                    content.appendChild(small);
+
+                    document.getElementById('refStatus').textContent = currentGender.toUpperCase() + ' • ' + Number(data.f0_median).toFixed(0) + 'Hz • ' + accentVal.toUpperCase();
                 } else {
-                    content.innerHTML = '<small style="color:var(--text-faint);">Sample loaded: ' + file.name + '</small>';
+                    showFallbackName();
                 }
             } catch {
-                content.innerHTML = '<small style="color:var(--text-faint);">Sample loaded: ' + file.name + '</small>';
+                showFallbackName();
             }
         }
 
@@ -1405,7 +1451,6 @@ export function renderStudioHtml(): string {
                 formData.append('omnivoice_steps', document.getElementById('omnivoiceStepsSelect') ? document.getElementById('omnivoiceStepsSelect').value : '32');
                 formData.append('omnivoice_guidance', document.getElementById('omnivoiceGuidanceInput') ? document.getElementById('omnivoiceGuidanceInput').value : '2.2');
                 formData.append('omnivoice_instruct', document.getElementById('omnivoiceInstructInput') ? document.getElementById('omnivoiceInstructInput').value : '');
-                formData.append('omnivoice_hf_token', document.getElementById('omnivoiceHfTokenInput') ? document.getElementById('omnivoiceHfTokenInput').value : '');
                 if (currentRefTranscriptFile) {
                     formData.append('ref_text_file', currentRefTranscriptFile);
                 }
@@ -1520,6 +1565,13 @@ export function renderStudioHtml(): string {
             } catch (_) {}
         }
 
+        function sanitizeApiUrl(url, expectedPrefix) {
+            if (typeof url !== 'string' || !url.startsWith(expectedPrefix)) {
+                return '#';
+            }
+            return url;
+        }
+
         function showAudioPlayer(wavUrl, mp3Url, filename) {
             const playerCard = document.getElementById('playerCard');
             const audioPlayer = document.getElementById('audioPlayer');
@@ -1527,10 +1579,14 @@ export function renderStudioHtml(): string {
             const downloadWavBtn = document.getElementById('downloadWavBtn');
             const downloadMp3Btn = document.getElementById('downloadMp3Btn');
 
+            const safeWavUrl = sanitizeApiUrl(wavUrl, '/api/audio/');
+            const safeMp3Url = sanitizeApiUrl(mp3Url || wavUrl, '/api/audio/');
+            if (safeWavUrl === '#') return;
+
             currentAudioTitle.textContent = filename || 'voiceover_master.wav';
-            audioPlayer.src = wavUrl;
-            downloadWavBtn.href = wavUrl.replace('/api/audio/', '/api/download/');
-            downloadMp3Btn.href = (mp3Url || wavUrl).replace('/api/audio/', '/api/download/');
+            audioPlayer.src = safeWavUrl;
+            downloadWavBtn.href = safeWavUrl.replace('/api/audio/', '/api/download/');
+            downloadMp3Btn.href = (safeMp3Url === '#' ? safeWavUrl : safeMp3Url).replace('/api/audio/', '/api/download/');
 
             playerCard.style.display = 'block';
             playerCard.scrollIntoView({ behavior: 'smooth' });
@@ -1542,26 +1598,60 @@ export function renderStudioHtml(): string {
             try {
                 const res = await fetch('/api/history');
                 const items = await res.json();
-                if (!items.length) {
-                    listEl.innerHTML = '<p style="font-size: 13px; color: var(--text-faint); text-align: center; padding: 24px;">No audio renders yet.</p>';
+                listEl.textContent = '';
+                if (!Array.isArray(items) || !items.length) {
+                    const empty = document.createElement('p');
+                    empty.style.cssText = 'font-size: 13px; color: var(--text-faint); text-align: center; padding: 24px;';
+                    empty.textContent = 'No audio renders yet.';
+                    listEl.appendChild(empty);
                     return;
                 }
-                listEl.innerHTML = items.map(item =>
-                    '<div class="history-item">' +
-                        '<div class="history-info">' +
-                            '<div class="history-name" title="' + item.name + '">' + item.name + '</div>' +
-                            '<div class="history-meta">' + item.size_mb + ' MB • ' + item.time_ago + '</div>' +
-                        '</div>' +
-                        '<button class="history-btn" title="Play on here" onclick="showAudioPlayer(\\'' + item.url + '\\', \\'' + item.url + '\\', \\'' + item.name + '\\')">' +
-                            '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>' +
-                        '</button>' +
-                        '<a href="' + item.download_url + '" class="history-btn" title="Download" download>' +
-                            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>' +
-                        '</a>' +
-                    '</div>'
-                ).join('');
+                for (const item of items) {
+                    const row = document.createElement('div');
+                    row.className = 'history-item';
+
+                    const info = document.createElement('div');
+                    info.className = 'history-info';
+
+                    const nameEl = document.createElement('div');
+                    nameEl.className = 'history-name';
+                    nameEl.title = String(item.name || '');
+                    nameEl.textContent = String(item.name || '');
+
+                    const metaEl = document.createElement('div');
+                    metaEl.className = 'history-meta';
+                    metaEl.textContent = String(item.size_mb || '0.00') + ' MB • ' + String(item.time_ago || '');
+
+                    info.appendChild(nameEl);
+                    info.appendChild(metaEl);
+
+                    const playBtn = document.createElement('button');
+                    playBtn.type = 'button';
+                    playBtn.className = 'history-btn';
+                    playBtn.title = 'Play on here';
+                    playBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
+                    playBtn.addEventListener('click', () => {
+                        showAudioPlayer(item.url, item.url, item.name);
+                    });
+
+                    const dlLink = document.createElement('a');
+                    dlLink.href = sanitizeApiUrl(item.download_url, '/api/download/');
+                    dlLink.className = 'history-btn';
+                    dlLink.title = 'Download';
+                    dlLink.setAttribute('download', '');
+                    dlLink.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
+
+                    row.appendChild(info);
+                    row.appendChild(playBtn);
+                    row.appendChild(dlLink);
+                    listEl.appendChild(row);
+                }
             } catch {
-                listEl.innerHTML = '<p style="font-size: 12px; color: var(--danger); text-align: center; padding: 12px;">Failed to load history</p>';
+                listEl.textContent = '';
+                const errP = document.createElement('p');
+                errP.style.cssText = 'font-size: 12px; color: var(--danger); text-align: center; padding: 12px;';
+                errP.textContent = 'Failed to load history';
+                listEl.appendChild(errP);
             }
         }
 
@@ -1583,36 +1673,10 @@ export function renderStudioHtml(): string {
             }
         }
 
-        async function saveHfTokenLive(tok) {
-            if (!tok || !tok.trim()) return;
-            try {
-                const fd = new FormData();
-                fd.append('hf_token', tok.trim());
-                const res = await fetch('/api/save_hf_token', { method: 'POST', body: fd });
-                if (res.ok) {
-                    const b = document.getElementById('omnivoiceRuntimeBadge');
-                    if (b) b.innerHTML = '✅ <strong>Hugging Face Token Saved:</strong> Session token updated.';
-                }
-            } catch (_) {}
-        }
-
-        async function loadOmnivoiceStatus() {
-            try {
-                const res = await fetch('/api/omnivoice_status');
-                if (!res.ok) return;
-                const d = await res.json();
-                const b = document.getElementById('omnivoiceRuntimeBadge');
-                if (b && d.has_hf_token) {
-                    b.innerHTML = '✅ <strong>HF Token Active (' + d.masked_token + '):</strong> Adaptive Calibration & Neural Mastering Ready.';
-                }
-            } catch (_) {}
-        }
-
         loadSampleScript('podcast');
         populatePersonaSelect();
         populateClonePresetSelect();
         loadHistory();
-        loadOmnivoiceStatus();
     </script>
 </body>
 </html>`;

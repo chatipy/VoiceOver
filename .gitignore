@@ -1,25 +1,25 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.venv/
-venv/
-env/
+# Dependencies
+node_modules/
+
+# Environment & Secrets (never commit real secrets)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Build & Packaging Artifacts
-build/
 dist/
+build/
+release/
 *.exe
+*.dmg
+*.AppImage
 
-# Model Caches & Temporary Directories
+# Temporary & Generated Audio Files
 models_cache/
 workspace_temp/
-temp_generation/
 studio_outputs/
-
-# Generated / Personal Audio Files
 *.wav
 *.mp3
 *.flac
@@ -28,8 +28,10 @@ studio_outputs/
 
 # Logs
 *.log
+npm-debug.log*
 
-# IDE / OS
+# IDE & OS
 .vscode/
+.idea/
 .DS_Store
 Thumbs.db

@@ -1,7 +1,8 @@
 {
   "name": "voice-clone-studio",
   "version": "2.2.0",
-  "private": true,
+  "description": "Open-source Direct Text-to-Speech & Adaptive Voice Cloning Studio with broadcast EBU R128 mastering.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
