@@ -14,12 +14,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v2.2.0)"
-        required: true
-        default: "v2.2.0"
+        description: "Release tag (optional, defaults to v<package.json version>)"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify:
@@ -44,6 +44,8 @@ jobs:
   build-windows:
     needs: verify
     runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -63,20 +65,28 @@ jobs:
         run: |
           npm install --no-save electron electron-builder ffmpeg-static
           New-Item -ItemType Directory -Force -Path "desktop/bin" | Out-Null
-          $ffmpegPath = node -e "console.log(require('ffmpeg-static'))"
+          $ffmpegPath = (node --input-type=commonjs -e "process.stdout.write(require('ffmpeg-static') || '')").Trim()
+          if (-not $ffmpegPath -or -not (Test-Path $ffmpegPath)) {
+            throw "Bundled ffmpeg-static binary not found at: $ffmpegPath"
+          }
           Copy-Item -Path $ffmpegPath -Destination "desktop/bin/ffmpeg.exe" -Force
+          $electronVer = (node --input-type=commonjs -e "process.stdout.write(require('./node_modules/electron/package.json').version)").Trim()
+          "ELECTRON_VERSION=$electronVer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build Windows Installer (.exe) & Portable (.exe)
-        run: npx electron-builder --config desktop/electron-builder.json --win nsis portable --publish never
+        shell: pwsh
+        run: |
+          npx electron-builder --config desktop/electron-builder.json --win nsis portable --publish never "-c.electronVersion=$env:ELECTRON_VERSION"
+          Get-ChildItem -Path "release" -Filter "*.exe" | Format-Table Name, Length
 
       - name: Upload Windows .exe artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-desktop-exe
           path: release/*.exe
+          if-no-files-found: error
 
   build-android:
-    needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -88,6 +98,12 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -97,15 +113,17 @@ jobs:
         working-directory: android
         run: |
           gradle assembleDebug --no-daemon
-          VERSION=$(node -p "require('../package.json').version")
+          VERSION=$(node --input-type=commonjs -e "process.stdout.write(require('../package.json').version)")
           mkdir -p ../release-android
           cp app/build/outputs/apk/debug/app-debug.apk "../release-android/VoiceCloneStudio-Android-${VERSION}.apk"
+          ls -lh ../release-android/
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-mobile-apk
           path: release-android/*.apk
+          if-no-files-found: error
 
   publish-release:
     needs: [build-windows, build-android]
@@ -125,7 +143,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
           else
-            VERSION=$(node -p "require('./package.json').version")
+            VERSION=$(node --input-type=commonjs -e "process.stdout.write(require('./package.json').version)")
             TAG="v${VERSION}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -157,13 +175,19 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release with .exe & .apk
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: Voice Clone Studio ${{ steps.release_meta.outputs.tag }}
-          make_latest: true
-          generate_release_notes: true
-          files: |
-            release-assets/*.exe
-            release-assets/*.apk
-            release-assets/SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          ASSETS=( release-assets/*.exe release-assets/*.apk release-assets/SHA256SUMS.txt )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --target "${{ github.sha }}" \
+              --title "Voice Clone Studio ${TAG}" \
+              --generate-notes \
+              --latest
+          fi

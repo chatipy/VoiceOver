@@ -1,6 +1,7 @@
 {
   "appId": "org.voiceclonestudio.desktop",
   "productName": "Voice Clone Studio",
+  "asar": false,
   "directories": {
     "output": "release"
   },
@@ -13,7 +14,6 @@
     "app_icon.ico",
     "app_icon.png",
     "package.json",
-    "node_modules/**/*",
     "!node_modules/typescript/**/*",
     "!node_modules/@types/**/*",
     "!node_modules/tsx/**/*",
@@ -30,6 +30,7 @@
   ],
   "win": {
     "icon": "app_icon.ico",
+    "signAndEditExecutable": false,
     "target": [
       {
         "target": "nsis",
