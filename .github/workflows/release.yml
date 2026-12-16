@@ -4,11 +4,13 @@ on:
   push:
     branches:
       - main
+      - master
     tags:
       - "v*"
   pull_request:
     branches:
       - main
+      - master
   workflow_dispatch:
     inputs:
       tag:
@@ -107,18 +109,36 @@ jobs:
 
   publish-release:
     needs: [build-windows, build-android]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: always() && (needs.build-windows.result == 'success' || needs.build-android.result == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: release_meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            VERSION=$(node -p "require('./package.json').version")
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Download Windows .exe artifacts
+        if: needs.build-windows.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: windows-desktop-exe
           path: release-assets
 
       - name: Download Android .apk artifact
+        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: android-mobile-apk
@@ -127,14 +147,21 @@ jobs:
       - name: Generate unified SHA-256 checksums
         working-directory: release-assets
         run: |
-          sha256sum *.exe *.apk > SHA256SUMS.txt
+          shopt -s nullglob
+          FILES=( *.exe *.apk )
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No release binaries found."
+            exit 1
+          fi
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release with .exe & .apk
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: Voice Clone Studio ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: Voice Clone Studio ${{ steps.release_meta.outputs.tag }}
+          make_latest: true
           generate_release_notes: true
           files: |
             release-assets/*.exe
