@@ -28,7 +28,8 @@ export interface ReferenceVoiceAnalysis {
 }
 
 export async function runFfmpeg(args: string[]): Promise<void> {
-  await execFileAsync("ffmpeg", args, {
+  const ffmpegBin = (process.env.FFMPEG_PATH || "").trim() || "ffmpeg";
+  await execFileAsync(ffmpegBin, args, {
     maxBuffer: 10 * 1024 * 1024,
   });
 }

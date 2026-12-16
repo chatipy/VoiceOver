@@ -1,0 +1,55 @@
+{
+  "appId": "org.voiceclonestudio.desktop",
+  "productName": "Voice Clone Studio",
+  "directories": {
+    "output": "release"
+  },
+  "extraMetadata": {
+    "main": "desktop/main.cjs"
+  },
+  "files": [
+    "dist/**/*",
+    "desktop/main.cjs",
+    "app_icon.ico",
+    "app_icon.png",
+    "package.json",
+    "node_modules/**/*",
+    "!node_modules/typescript/**/*",
+    "!node_modules/@types/**/*",
+    "!node_modules/tsx/**/*",
+    "!node_modules/electron/**/*",
+    "!node_modules/electron-builder/**/*",
+    "!node_modules/ffmpeg-static/**/*"
+  ],
+  "extraResources": [
+    {
+      "from": "desktop/bin",
+      "to": "bin",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "icon": "app_icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Voice Clone Studio",
+    "artifactName": "VoiceCloneStudio-Setup-${version}.exe"
+  },
+  "portable": {
+    "artifactName": "VoiceCloneStudio-Portable-${version}.exe"
+  }
+}

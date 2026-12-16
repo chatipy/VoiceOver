@@ -34,8 +34,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WORKSPACE_DIR = path.basename(__dirname) === "dist" ? path.resolve(__dirname, "..") : __dirname;
 
-const OUTPUTS_DIR = path.resolve(WORKSPACE_DIR, "studio_outputs");
-const WORKSPACE_TEMP = path.resolve(WORKSPACE_DIR, "workspace_temp");
+const DATA_DIR = process.env.STUDIO_DATA_DIR
+  ? path.resolve(process.env.STUDIO_DATA_DIR)
+  : WORKSPACE_DIR;
+const OUTPUTS_DIR = path.resolve(DATA_DIR, "studio_outputs");
+const WORKSPACE_TEMP = path.resolve(DATA_DIR, "workspace_temp");
 const CHUNK_CACHE_DIR = path.resolve(WORKSPACE_TEMP, "chunk_cache");
 const UPLOADS_DIR = path.resolve(WORKSPACE_TEMP, "uploads");
 
@@ -44,6 +47,7 @@ for (const dir of [OUTPUTS_DIR, WORKSPACE_TEMP, CHUNK_CACHE_DIR, UPLOADS_DIR]) {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
+const HOST = (process.env.HOST || "0.0.0.0").trim() || "0.0.0.0";
 const ALLOWED_ORIGIN = (process.env.ALLOWED_ORIGIN || "").trim();
 const MAX_SCRIPT_CHARS = 25_000;
 const MAX_CONCURRENT_JOBS = 4;
@@ -803,6 +807,6 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(status).json({ error: err.message || "Invalid request." });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Voice Clone Studio server listening on http://0.0.0.0:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`Voice Clone Studio server listening on http://${HOST}:${PORT}`);
 });
