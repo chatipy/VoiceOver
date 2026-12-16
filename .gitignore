@@ -7,13 +7,22 @@ node_modules/
 !.env.example
 *.pem
 *.key
+*.keystore
+*.jks
 
 # Build & Packaging Artifacts
 dist/
 build/
 release/
+release-android/
 desktop/bin/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
 *.exe
+*.apk
+*.aab
 *.dmg
 *.AppImage
 

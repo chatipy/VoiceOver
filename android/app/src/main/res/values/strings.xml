@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice Clone Studio</string>
+    <string name="app_subtitle">Direct Neural TTS &amp; Adaptive Pitch Calibration</string>
+    <string name="tab_tts">Direct TTS</string>
+    <string name="tab_clone">Voice Cloning</string>
+    <string name="script_hint">Paste or type your voiceover script here…</string>
+    <string name="btn_generate_tts">Synthesize &amp; Save Audio (WAV)</string>
+    <string name="btn_generate_clone">Clone Pitch &amp; Save Audio (WAV)</string>
+</resources>
